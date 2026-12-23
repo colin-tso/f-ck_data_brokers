@@ -169,6 +169,20 @@ class GraphTests(FdbCase):
         with mock.patch.object(mailapi, 'request', side_effect=[{'mail': 'avery@example.com'}, first, second]):
             self.assertEqual(inbound.inbox(self.state), [])
 
+    def test_pagination_accepts_graph_canonical_inbox_path(self):
+        letter = self.sent_request()
+        sender = self.state['brokers'][letter['broker']]['email']
+        meta = {'from': {'emailAddress': {'address': sender}}, 'subject': letter['ref'], 'id': '1',
+                'internetMessageId': '<m1>', 'receivedDateTime': '2026-12-14T03:21:00.158Z'}
+        raw = ('From: %s\r\nMessage-ID: <m1>\r\nSubject: Re: %s\r\n\r\nYour data has been deleted.' % (sender, letter['ref'])).encode()
+        link = "https://graph.microsoft.com/v1.0/me/mailFolders('inbox')/messages?$skip=100"
+        first = {'value': [meta], '@odata.nextLink': link}
+        second = {'value': []}
+        with mock.patch.object(mailapi, 'request', side_effect=[{'mail': 'avery@example.com'}, first, raw, second]) as api:
+            results = inbound.inbox(self.state)
+        self.assertEqual([r['kind'] for r in results], ['done'])
+        self.assertEqual(api.call_args_list[3].args[1], "/v1.0/me/mailFolders('inbox')/messages?$skip=100")
+
     def test_pagination_cannot_redirect_the_bearer_token_and_mcp_cannot_initiate_sign_in(self):
         self.sent_request()
         storage.save(self.state)
@@ -179,3 +193,9 @@ class GraphTests(FdbCase):
             with self.assertRaises(errors.Oops):
                 mcp_server.call_tool('fdb_check_inbox', {})
         self.assertEqual(api.call_count, 2)
+        for link in ('https://graph.microsoft.com@other.example.com/v1.0/me/mailFolders/inbox/messages',
+                     'https://graph.microsoft.com:8443/v1.0/me/mailFolders/inbox/messages',
+                     'http://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages'):
+            with mock.patch.object(mailapi, 'request', side_effect=[{'mail': 'avery@example.com'}, {'value': [], '@odata.nextLink': link}]):
+                with self.assertRaises(errors.Oops):
+                    inbound.inbox(self.state)

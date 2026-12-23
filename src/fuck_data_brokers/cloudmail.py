@@ -6,7 +6,7 @@ import email.policy
 import os
 import re
 import time
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import quote, unquote, urlencode, urlsplit
 
 from . import errors, gmail, mailapi, mailsettings, prompts, vault
 
@@ -50,6 +50,7 @@ def microsoft(settings, refresh=None):
 class Graph:
     host = 'graph.microsoft.com'
     inbox = '/v1.0/me/mailFolders/inbox/messages'
+    inbox_paths = frozenset({inbox.lower(), "/v1.0/me/mailfolders('inbox')/messages"})
 
     def __init__(self, token):
         self.headers = {'Authorization': 'Bearer ' + token}
@@ -88,7 +89,13 @@ class Graph:
             if not link:
                 break
             next_page = urlsplit(link)
-            if next_page.scheme != 'https' or next_page.netloc != self.host or next_page.path.lower() != self.inbox.lower():
+            try:
+                port = next_page.port
+            except ValueError:
+                port = -1
+            if (next_page.scheme != 'https' or next_page.hostname != self.host or port not in (None, 443)
+                    or next_page.username is not None or next_page.password is not None
+                    or unquote(next_page.path).rstrip('/').lower() not in self.inbox_paths):
                 raise errors.Oops('Unexpected Microsoft Graph page link. Stopped reading mail.')
             path = next_page.path + '?' + next_page.query
 
